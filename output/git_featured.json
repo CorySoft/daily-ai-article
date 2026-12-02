@@ -358,5 +358,9 @@
   {
     "full_name": "microsoft/vscode",
     "date": "2026-11-30"
+  },
+  {
+    "full_name": "golang/go",
+    "date": "2026-12-02"
   }
 ]
