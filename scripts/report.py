@@ -5,6 +5,7 @@ import sys
 from datetime import date
 
 from util import word_count, ACCEPT_WORD_MIN, ACCEPT_WORD_MAX, is_complete, risk_verdict
+from util import FREE_ACCEPT_WORD_MIN, FREE_ACCEPT_WORD_MAX
 
 
 def main():
@@ -45,6 +46,10 @@ def main():
     # 开源精选与免费额度都是「推荐读者去用」的栏目：任一红线命中都硬拦。
     # 日更只是报道一件事，「攻击/漏洞利用」才降为告警。
     recommend = prefix.startswith(("git", "free"))
+    if prefix.startswith("free"):
+        wl_min, wl_max = FREE_ACCEPT_WORD_MIN, FREE_ACCEPT_WORD_MAX
+    else:
+        wl_min, wl_max = ACCEPT_WORD_MIN, ACCEPT_WORD_MAX
     risky, soft = risk_verdict(
         [repo.get("full_name", ""), repo.get("description", ""),
          " ".join(repo.get("topics", []) or []),
@@ -60,7 +65,7 @@ def main():
         sys.exit(1)
 
     checks = [
-        (f"字数 {ACCEPT_WORD_MIN}~{ACCEPT_WORD_MAX}", ACCEPT_WORD_MIN <= wc <= ACCEPT_WORD_MAX),
+        (f"字数 {wl_min}~{wl_max}", wl_min <= wc <= wl_max),
         ("全文未被截断", is_complete(md)),
         ("有标题", bool(title)),
         ("章节 >= 3", len(sections) >= 3),

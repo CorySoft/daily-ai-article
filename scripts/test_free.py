@@ -205,6 +205,15 @@ class StructureTest(unittest.TestCase):
             self.assertIn(free_write.structure_for(day), free_write.STRUCTURES)
         self.assertEqual(len(set(free_write.STRUCTURES)), 5)
 
+    def test_free_word_limits_leave_room_for_clause_breakdown(self):
+        """2026-12-06 复盘：3450~3650 字的完整稿被 3400 硬闸门丢掉。"""
+        from util import (FREE_ACCEPT_WORD_MAX, FREE_TARGET_WORD_MAX,
+                          FREE_ACCEPT_WORD_MIN, FREE_TARGET_WORD_MIN)
+        self.assertGreater(FREE_TARGET_WORD_MAX, 3200)
+        self.assertGreater(FREE_ACCEPT_WORD_MAX, 3400)
+        self.assertGreater(FREE_TARGET_WORD_MIN, 2400)
+        self.assertGreater(FREE_ACCEPT_WORD_MIN, 2200)
+
 
 class EnrichTest(unittest.TestCase):
     def test_quota_window_picks_text_with_numbers(self):

@@ -12,6 +12,15 @@ ACCEPT_WORD_MAX = 3400
 TARGET_WORD_MIN = 2400
 TARGET_WORD_MAX = 3200
 
+# 免费额度线要逐条拆条款，比日更/开源线普遍多 300~500 字。
+# 2026-12-06 连续失败复盘：模型稳定落在 3450~3650，卡在 3400 的闸门上；
+# 但按 2400~3200 提示重试时又会一口气缩到 1600。这里把提示区间上移，
+# 并给验收留出真实写作的余量，避免「合格稿被闸门丢掉、重试稿更差」。
+FREE_ACCEPT_WORD_MIN = 2400
+FREE_ACCEPT_WORD_MAX = 3800
+FREE_TARGET_WORD_MIN = 2600
+FREE_TARGET_WORD_MAX = 3400
+
 
 def word_count(md):
     body = "\n".join(l for l in md.splitlines() if not l.lstrip().startswith("#"))

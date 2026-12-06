@@ -13,7 +13,7 @@ from datetime import date
 sys.path.insert(0, os.path.dirname(__file__))
 import llm
 from free_search import mark_featured, normalize_url
-from util import ACCEPT_WORD_MIN, ACCEPT_WORD_MAX, TARGET_WORD_MIN, TARGET_WORD_MAX, is_complete
+from util import FREE_ACCEPT_WORD_MIN, FREE_ACCEPT_WORD_MAX, FREE_TARGET_WORD_MIN, FREE_TARGET_WORD_MAX, is_complete
 from util import recent_outputs, risk_verdict, slim_collected, style_issues
 from util import word_count as wc
 from write import extract_image_slots, markdown_to_html
@@ -50,7 +50,7 @@ WRITE_PROMPT = """你是资深公众号「免费额度观察」专栏作者。�
 - 无法核实的信息不得写成事实；素材冲突时在正文说明
 - 原创表达，不复述官方通稿，每章都要推进新信息或新判断
 - 填充语黑名单（全文合计 ≤2 次）：想象一下、值得注意的是、让我们、综上所述、首先，/其次，/最后， 三连式
-- 篇幅：**全文严格控制在 2400~3200 字**（低于 2200 或超过 3400 判失败）
+- 篇幅：**全文严格控制在 {wmin}~{wmax} 字**（低于 {amin} 或超过 {amax} 判失败）
 
 【排版要求】
 1. 每个核心章节用 `##` 小标题（具体、有信息量，禁用「结语」「总结」「展望」「思考」「引言」），结尾也要有具体论断
@@ -90,6 +90,8 @@ def main():
         plan=json.dumps(plan, ensure_ascii=False)[:4000],
         collected=slim_collected(collected, max_chars=12000, max_items=6, excerpt_len=600)[:12000],
         structure=structure_for(date.today()),
+        wmin=FREE_TARGET_WORD_MIN, wmax=FREE_TARGET_WORD_MAX,
+        amin=FREE_ACCEPT_WORD_MIN, amax=FREE_ACCEPT_WORD_MAX,
     )
 
     recent_md, recent_titles = recent_outputs(days=5, kind="free")
@@ -103,11 +105,11 @@ def main():
                 # 关键：不能对「截断」的稿子说「压字数」，那只会让模型把结尾删得更狠
                 fix = (f"上次 {prev['wc']} 字，但文章在结尾处被截断了。请重写一篇**完整**文章："
                        "至少 3 个 ## 章节，最后一段必须是带句号的判断；不要用删段落的办法收尾。")
-            elif prev["wc"] > ACCEPT_WORD_MAX:
-                fix = (f"上次 {prev['wc']} 字，超长了：压回 {TARGET_WORD_MIN}~{TARGET_WORD_MAX} 字，"
+            elif prev["wc"] > FREE_ACCEPT_WORD_MAX:
+                fix = (f"上次 {prev['wc']} 字，超长了：压回 {FREE_TARGET_WORD_MIN}~{FREE_TARGET_WORD_MAX} 字，"
                        "删掉重复论证，但必须保留完整结尾。")
-            elif prev["wc"] < ACCEPT_WORD_MIN:
-                fix = (f"上次 {prev['wc']} 字，太短了：扩到 {TARGET_WORD_MIN}~{TARGET_WORD_MAX} 字，"
+            elif prev["wc"] < FREE_ACCEPT_WORD_MIN:
+                fix = (f"上次 {prev['wc']} 字，太短了：扩到 {FREE_TARGET_WORD_MIN}~{FREE_TARGET_WORD_MAX} 字，"
                        "补事实、数据和推演，不要重复同一句话。")
             else:
                 fix = (f"上次 {prev['wc']} 字，长度与结构已达标；这次保持完整体量，"
@@ -121,7 +123,7 @@ def main():
         last_wc = wc(article)
         problems = style_issues(article, recent_md, recent_titles)
         complete = is_complete(article)
-        in_range = ACCEPT_WORD_MIN <= last_wc <= ACCEPT_WORD_MAX
+        in_range = FREE_ACCEPT_WORD_MIN <= last_wc <= FREE_ACCEPT_WORD_MAX
         sections = len(re.findall(r"^## ", article, re.MULTILINE))
         attempts.append({"article": article, "wc": last_wc, "problems": problems,
                          "complete": complete, "in_range": in_range, "sections": sections})
@@ -137,12 +139,12 @@ def main():
     best = next((a for a in attempts if a["in_range"] and a["complete"]), None)
     if best:
         article, last_wc, problems = best["article"], best["wc"], best["problems"]
-    in_range = ACCEPT_WORD_MIN <= last_wc <= ACCEPT_WORD_MAX
+    in_range = FREE_ACCEPT_WORD_MIN <= last_wc <= FREE_ACCEPT_WORD_MAX
     complete = is_complete(article)
     if not (in_range and complete):
         tail = (article or "")[-160:]
         print(f"ERROR: {max_attempts} attempts, word count {last_wc} "
-              f"(need {ACCEPT_WORD_MIN}~{ACCEPT_WORD_MAX}), in_range={in_range}, "
+              f"(need {FREE_ACCEPT_WORD_MIN}~{FREE_ACCEPT_WORD_MAX}), in_range={in_range}, "
               f"complete={complete}, ## sections={attempts[-1]['sections'] if attempts else 0}, "
               f"tail={tail!r}, aborting", file=sys.stderr)
         sys.exit(1)

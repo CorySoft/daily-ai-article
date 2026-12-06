@@ -44,7 +44,7 @@ S9 Draft checklist                   运行摘要列出待人工项（原创声�
 S0 pyflakes + unittest             同一套静态检查 + 离线测试（含 free 线自己的门槛测试）
 S1 free_search.py                  官方 seed 目录 + free-for-dev 清单 + HN Algolia（Brave 有 Key 才用）→ 官方域名/风险/时效硬门槛 → output/free_collected.json
 S2 free_plan.py                    额度必须带数字 + quota_quote 必须原样来自当日素材 + 条款页必须厂商域名 + 红线无命中 → output/free_plan.json
-S3 free_write.py                   原创撰写 → output/free_YYYY-MM-DD.md + free_article.json
+S3 free_write.py                   原创撰写 2400~3800 字（提示词要 2600~3400）→ output/free_YYYY-MM-DD.md + free_article.json
 S4 free_cover.py                   Agnes 封面 → output/free_cover.jpg
 S5 gen_article_images.py --prefix free_  → output/free_images/
 S6 fill_article.py --prefix free_
@@ -266,7 +266,7 @@ GitHub 仓库搜索使用 Actions 自带的 `GITHUB_TOKEN`。
 - 写作要求：改 `scripts/write.py` / `scripts/git_write.py` 的 prompt
 - 开源精选的结构：`scripts/git_write.py` 的 `STRUCTURES`（按日期取模轮换）
 - 字数/套话/雷同阈值：`scripts/util.py` 的 `ACCEPT_WORD_*` / `TARGET_WORD_*` /
-  `MAX_BOILERPLATE` / `MAX_SECTION_OVERLAP`
+  `FREE_ACCEPT_WORD_*` / `FREE_TARGET_WORD_*` / `MAX_BOILERPLATE` / `MAX_SECTION_OVERLAP`
 - 策划要求：改 `scripts/plan.py` 的 `PLAN_PROMPT`
 - 已推荐仓库：`output/git_featured.json`；已写过的免费额度：`output/free_featured.json`
 - 免费额度搜什么：`scripts/free_search.py` 的 `CATEGORIES`（token / agent / cloud / vps / phone）
