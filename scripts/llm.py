@@ -41,7 +41,12 @@ def chat(messages, temperature=0.7, max_tokens=3000, retries=3):
             )
             with urllib.request.urlopen(req, timeout=300) as r:
                 resp = json.loads(r.read().decode("utf-8"))
-            msg = resp["choices"][0]["message"]
+            choice = resp["choices"][0]
+            finish = choice.get("finish_reason")
+            if finish and finish not in ("stop", "end_turn"):
+                # 截断时把原因打出来：S3 的字数/完整性诊断要能对上 max_tokens
+                print(f"  LLM finish_reason={finish} (max_tokens={max_tokens})")
+            msg = choice["message"]
             content = msg.get("content") or msg.get("reasoning_content") or ""
             return _clean_content(content)
         except Exception as e:

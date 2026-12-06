@@ -13,8 +13,8 @@ from datetime import date
 sys.path.insert(0, os.path.dirname(__file__))
 import llm
 from free_search import mark_featured, normalize_url
-from util import ACCEPT_WORD_MIN, ACCEPT_WORD_MAX, is_complete
-from util import recent_outputs, risk_verdict, retry_hint, slim_collected, style_issues
+from util import ACCEPT_WORD_MIN, ACCEPT_WORD_MAX, TARGET_WORD_MIN, TARGET_WORD_MAX, is_complete
+from util import recent_outputs, risk_verdict, slim_collected, style_issues
 from util import word_count as wc
 from write import extract_image_slots, markdown_to_html
 
@@ -93,33 +93,57 @@ def main():
 
     recent_md, recent_titles = recent_outputs(days=5, kind="free")
     max_attempts = 3
-    article = None
-    last_wc = 0
-    problems = []
+    attempts = []
     for attempt in range(max_attempts):
         prompt = base_prompt
         if attempt > 0:
-            prompt += ("\n\n【上次生成不合格】" + retry_hint(
-                last_wc, "保留所有 ## 小标题、加粗、列表、引用和 2~3 个配图位；"
-                         "正文中须内嵌官方条款 URL。") +
-                ("另外：" + "；".join(problems) if problems else ""))
+            prev = attempts[-1]
+            if not prev["complete"]:
+                # 关键：不能对「截断」的稿子说「压字数」，那只会让模型把结尾删得更狠
+                fix = (f"上次 {prev['wc']} 字，但文章在结尾处被截断了。请重写一篇**完整**文章："
+                       "至少 3 个 ## 章节，最后一段必须是带句号的判断；不要用删段落的办法收尾。")
+            elif prev["wc"] > ACCEPT_WORD_MAX:
+                fix = (f"上次 {prev['wc']} 字，超长了：压回 {TARGET_WORD_MIN}~{TARGET_WORD_MAX} 字，"
+                       "删掉重复论证，但必须保留完整结尾。")
+            elif prev["wc"] < ACCEPT_WORD_MIN:
+                fix = (f"上次 {prev['wc']} 字，太短了：扩到 {TARGET_WORD_MIN}~{TARGET_WORD_MAX} 字，"
+                       "补事实、数据和推演，不要重复同一句话。")
+            else:
+                fix = (f"上次 {prev['wc']} 字，长度与结构已达标；这次保持完整体量，"
+                       "只修正下面这些问题。")
+            prompt += "\n\n【上次生成不合格】" + fix
+            if prev["problems"]:
+                prompt += " 另：" + "；".join(prev["problems"])
+            prompt += " 保留所有 ## 小标题、加粗、列表、引用和 2~3 个配图位；正文中须内嵌官方条款 URL。"
+
         article = llm.chat([{"role": "user", "content": prompt}], temperature=0.8, max_tokens=8192).strip()
         last_wc = wc(article)
         problems = style_issues(article, recent_md, recent_titles)
+        complete = is_complete(article)
+        in_range = ACCEPT_WORD_MIN <= last_wc <= ACCEPT_WORD_MAX
+        sections = len(re.findall(r"^## ", article, re.MULTILINE))
+        attempts.append({"article": article, "wc": last_wc, "problems": problems,
+                         "complete": complete, "in_range": in_range, "sections": sections})
         print(f"write attempt {attempt+1}/{max_attempts}: {last_wc} chars"
+              f" | complete={complete} | in_range={in_range} | ## sections={sections}"
               + (f" | 排版问题: {'；'.join(problems)}" if problems else ""))
-        if ACCEPT_WORD_MIN <= last_wc <= ACCEPT_WORD_MAX and is_complete(article) and not problems:
+        if in_range and complete and not problems:
             break
         if attempt < max_attempts - 1:
-            print("  字数越界/疑似截断/排版雷同，重试中...")
+            print("  引用/截断/字数/排版不合格，重试中...")
 
+    # 回退到「长度达标且完整」的最好一版：后面某次重试变差时，不要丢掉已合格的稿子
+    best = next((a for a in attempts if a["in_range"] and a["complete"]), None)
+    if best:
+        article, last_wc, problems = best["article"], best["wc"], best["problems"]
     in_range = ACCEPT_WORD_MIN <= last_wc <= ACCEPT_WORD_MAX
     complete = is_complete(article)
     if not (in_range and complete):
-        sections = len(re.findall(r"^## ", article or "", re.MULTILINE))
-        print(f"ERROR: 3 attempts, word count {last_wc} (need {ACCEPT_WORD_MIN}~{ACCEPT_WORD_MAX}), "
-              f"in_range={in_range}, complete={complete}, ## sections={sections}, "
-              f"tail={(article or '')[-160:]!r}, aborting", file=sys.stderr)
+        tail = (article or "")[-160:]
+        print(f"ERROR: {max_attempts} attempts, word count {last_wc} "
+              f"(need {ACCEPT_WORD_MIN}~{ACCEPT_WORD_MAX}), in_range={in_range}, "
+              f"complete={complete}, ## sections={attempts[-1]['sections'] if attempts else 0}, "
+              f"tail={tail!r}, aborting", file=sys.stderr)
         sys.exit(1)
     if problems:
         print(f"WARNING: 排版仍雷同，未再重试以免耽误发布: {'；'.join(problems)}", file=sys.stderr)
