@@ -118,6 +118,11 @@ _LINK_TAIL = re.compile(r"^(?:>\s*)?(?:🔗\s*)?(\bGitHub\b|链接|网址)?\s*[:
 _IMAGE_SLOT_TAIL = re.compile(r"^!\[[^\]]*\]\s*$")
 # 文末「官方条款链接：」下面挂的 - 标签：URL 列表，同样不是正文
 _BULLET_LINK_TAIL = re.compile(r"^[-*•]\s*[^：:\n]{0,40}[:：]\s*https?://\S+\s*$")
+# Markdown 链接形式的引用尾：「官方条款链接：[OpenAI 定价](https://…/)」
+# 2026-12-06 复盘：模型改用 [标题](URL) 收尾，旧规则只认裸 URL，完整稿被误判截断。
+_MD_LINK_TAIL = re.compile(
+    r"^(?:[-*•>]\s*)?(?:\*\*[^*\n]{1,30}\*\*|[^：:\n]{0,30})?\s*[:：]?\s*"
+    r"\[[^\]\n]{0,80}\]\(https?://[^)\s]+\)\s*$")
 # 只有标签没有正文的空引用标题，如「**官方条款链接**：」
 _LINK_LABEL_TAIL = re.compile(r"^(?:\*\*[^*\n]{1,24}\*\*|[^：:\n]{1,24})\s*[:：]\s*$")
 
@@ -144,7 +149,8 @@ def is_complete(text):
         if (not last or re.fullmatch(r"[-*_]{3,}", last)          # 空行与 --- 分隔线
                 or _CITATION_TAIL.match(core) or _is_pure_link_line(last)
                 or _LINK_TAIL.match(core) or _IMAGE_SLOT_TAIL.match(last)
-                or _BULLET_LINK_TAIL.match(last) or _LINK_LABEL_TAIL.match(last)):
+                or _BULLET_LINK_TAIL.match(last) or _LINK_LABEL_TAIL.match(last)
+                or _MD_LINK_TAIL.match(last)):
             lines.pop()
             continue
         break

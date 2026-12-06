@@ -437,6 +437,16 @@ class IsCompleteTest(unittest.TestCase):
         md = "# 标题\n\n## a\nx\n## b\ny\n## c\n收尾句。\n\n参考链接："
         self.assertTrue(is_complete(md))
 
+    def test_trailing_markdown_link_is_not_truncation(self):
+        """2026-12-06 复盘：模型用「官方条款链接：[标题](URL)」收尾，被判截断。"""
+        md = ("# 标题\n\n## a\nx\n## b\ny\n## c\n理解边界比追求数量更为重要。\n\n"
+              "官方条款链接：[OpenAI API 定价与免费试用额度](https://openai.com/api/pricing/)")
+        self.assertTrue(is_complete(md))
+
+    def test_trailing_markdown_link_without_label_is_not_truncation(self):
+        md = "# 标题\n\n## a\nx\n## b\ny\n## c\n收尾句。\n\n- [官方文档](https://example.com/docs)"
+        self.assertTrue(is_complete(md))
+
 
 class ImageStyleTest(unittest.TestCase):
     def test_sanitize_strips_screenshot(self):
