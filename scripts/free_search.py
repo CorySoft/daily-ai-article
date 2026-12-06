@@ -359,7 +359,8 @@ def _balanced_pick(items, limit):
 
 
 def collect(api_key=None):
-    topics = [t.strip() for t in os.environ.get("FREE_SEARCH_TOPICS", "").split("|") if t.strip()]
+    topics_env = os.environ.get("FREE_SEARCH_TOPICS") or os.environ.get("SEARCH_TOPICS") or ""
+    topics = [t.strip() for t in topics_env.split("|") if t.strip()]
     sources = []
 
     seeds = _seed_items()
