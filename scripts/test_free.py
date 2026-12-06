@@ -216,6 +216,16 @@ class StructureTest(unittest.TestCase):
 
 
 class EnrichTest(unittest.TestCase):
+    def test_quota_window_prefers_dense_section(self):
+        """2026-12-06 复盘：GCP 的 Compute Engine 段落在 3000 字之后，必须按数字密度选窗口。"""
+        text = ("Free Tier 导航 开始使用 " + "无关内容" * 60
+                + " Free Tier | Compute Engine | 1 non-preemptible e2-micro | "
+                  "30 GB-months standard persistent disk | 1 GB egress "
+                + "尾部导航" * 100)
+        window = free_search._quota_window(text, size=400, hint="Google Cloud e2-micro")
+        self.assertIn("30 GB-months", window)
+        self.assertIn("e2-micro", window)
+
     def test_quota_window_picks_text_with_numbers(self):
         text = "导航 免费 开始使用 " + ("无关段落" * 80) + " Free tier: 30 RPM, 1000 RPD, 200000 TPD"
         window = free_search._quota_window(text, size=400)

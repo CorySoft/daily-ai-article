@@ -27,6 +27,85 @@ def word_count(md):
     return len(re.sub(r"\s", "", body))
 
 
+# ---- 数字锚定：文章里的额度数字必须能在当日素材里找到 ----
+# 2026-12-06 复盘：GCP e2-micro 稿写成了 3.75GB RAM / 25GB SSD / 900GB 存储，
+# 官方页实际是 30GB 标准盘 + 1GB 出网；这些数字不在素材里，是模型凭记忆补的。
+# 只检查「带单位」的数字，避免把「设置 1 美元告警」「分 3 步」这类建议误判成事实。
+_CLAIM_NUM = r"\d+(?:[.,]\d+)*"
+_CLAIM_UNIT = (
+    r"(?:GB|GiB|TB|TiB|MB|MiB|KB|vCPU|CPU|核|RPM|RPD|TPM|TPD|"
+    r"[Tt]okens?|美元|元|美分|%|‰|天|日|个月|月|年|小时|分钟|秒|次|台)"
+)
+_CLAIM_RE = re.compile(
+    r"(?<![\d.])(" + _CLAIM_NUM + r")\s*(" + _CLAIM_UNIT + r")(?![A-Za-z])")
+_VALUE_RE = re.compile(r"(?<![\d.])(" + _CLAIM_NUM + r")\s*([KkMm])?")
+
+
+def _num_value(raw, suffix=""):
+    if not raw:
+        return None
+    # 1,000 是千分位；3,75 这种欧式小数在中文素材里几乎不出现
+    if re.fullmatch(r"\d{1,3}(?:,\d{3})+", raw):
+        text = raw.replace(",", "")
+    else:
+        text = raw.replace(",", ".")
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    if suffix in ("K", "k"):
+        value *= 1_000
+    elif suffix in ("M", "m"):
+        value *= 1_000_000
+    return value
+
+
+def all_numbers(text):
+    """素材里出现过的全部数值（含 8K/1.5M 这类缩写）。"""
+    values = set()
+    for m in _VALUE_RE.finditer(str(text or "")):
+        value = _num_value(m.group(1), m.group(2) or "")
+        if value is not None:
+            values.add(value)
+    return values
+
+
+def numeric_claims(text):
+    """文章里的「数字 + 单位」事实性表述，返回 [(数值, 原文)]。"""
+    claims = []
+    for m in _CLAIM_RE.finditer(str(text or "")):
+        value = _num_value(m.group(1))
+        if value is not None:
+            claims.append((value, m.group(0)))
+    return claims
+
+
+def ungrounded_claims(article, material, min_value=10.0):
+    """带单位的数字里，素材中完全没有的；小数与 >=10 的数值必须可核对。"""
+    available = all_numbers(material)
+    missing, seen = [], set()
+    for value, raw in numeric_claims(article):
+        if value in seen:
+            continue
+        if abs(value) >= min_value or not float(value).is_integer():
+            if value not in available:
+                missing.append(raw)
+                seen.add(value)
+    return missing
+
+
+def material_corpus(collected):
+    """把当日全部候选的标题/摘要/正文拼成一段，供数字锚定核对。"""
+    parts = []
+    for source in (collected or {}).get("sources", []):
+        for item in source.get("results", []):
+            for key in ("title", "description", "full_text", "quota_excerpt"):
+                value = item.get(key)
+                if value:
+                    parts.append(str(value))
+    return "\n".join(parts)
+
+
 _TRAILING_PUNCT = ("。", "！", "？", "。”", "！”", "？”", "》", "）", ".")
 
 # 文末引用行：write.py 注入的「> 参考来源：…」与模型自己写的「（来源：…）」「Sources: …」
@@ -248,13 +327,14 @@ def slim_collected(collected, max_chars=8000, max_items=6, excerpt_len=400):
     text = json.dumps(payload, ensure_ascii=False)
     if len(text) <= max_chars:
         return text
-    for source in sources:
-        for item in source["results"]:
+    # 超预算时先丢「靠后候选」的正文摘录，保留排在前面的高优先候选；
+    # 旧逻辑一次性清空所有 excerpt，导致 planner 又只剩标题，额度数字全看不到。
+    for source in reversed(sources):
+        for item in reversed(source["results"]):
             item.pop("excerpt", None)
-    payload["sources"] = sources
-    text = json.dumps(payload, ensure_ascii=False)
-    if len(text) <= max_chars:
-        return text
+            text = json.dumps(payload, ensure_ascii=False)
+            if len(text) <= max_chars:
+                return text
     while sources and len(text) > max_chars:
         if sources[-1]["results"]:
             sources[-1]["results"].pop()

@@ -15,6 +15,7 @@ import llm
 from free_search import mark_featured, normalize_url
 from util import FREE_ACCEPT_WORD_MIN, FREE_ACCEPT_WORD_MAX, FREE_TARGET_WORD_MIN, FREE_TARGET_WORD_MAX, is_complete
 from util import recent_outputs, risk_verdict, slim_collected, style_issues
+from util import material_corpus, ungrounded_claims
 from util import word_count as wc
 from write import extract_image_slots, markdown_to_html
 
@@ -72,6 +73,7 @@ def main():
             collected = json.load(f)
     except OSError:
         collected = {}
+    corpus = material_corpus(collected)
 
     offer = plan.get("offer") or {}
     official_url = str(offer.get("official_url") or "")
@@ -88,7 +90,7 @@ def main():
 
     base_prompt = WRITE_PROMPT.format(
         plan=json.dumps(plan, ensure_ascii=False)[:4000],
-        collected=slim_collected(collected, max_chars=12000, max_items=6, excerpt_len=600)[:12000],
+        collected=slim_collected(collected, max_chars=12000, max_items=6, excerpt_len=900)[:12000],
         structure=structure_for(date.today()),
         wmin=FREE_TARGET_WORD_MIN, wmax=FREE_TARGET_WORD_MAX,
         amin=FREE_ACCEPT_WORD_MIN, amax=FREE_ACCEPT_WORD_MAX,
@@ -117,6 +119,9 @@ def main():
             prompt += "\n\n【上次生成不合格】" + fix
             if prev["problems"]:
                 prompt += " 另：" + "；".join(prev["problems"])
+            if prev["missing"]:
+                prompt += (" 另外这些数字在当日素材里找不到，必须删除或换成素材里的数字："
+                           + "、".join(prev["missing"]))
             prompt += " 保留所有 ## 小标题、加粗、列表、引用和 2~3 个配图位；正文中须内嵌官方条款 URL。"
 
         article = llm.chat([{"role": "user", "content": prompt}], temperature=0.8, max_tokens=8192).strip()
@@ -124,28 +129,35 @@ def main():
         problems = style_issues(article, recent_md, recent_titles)
         complete = is_complete(article)
         in_range = FREE_ACCEPT_WORD_MIN <= last_wc <= FREE_ACCEPT_WORD_MAX
+        missing = ungrounded_claims(article, corpus)
         sections = len(re.findall(r"^## ", article, re.MULTILINE))
         attempts.append({"article": article, "wc": last_wc, "problems": problems,
-                         "complete": complete, "in_range": in_range, "sections": sections})
+                         "complete": complete, "in_range": in_range, "sections": sections,
+                         "missing": missing})
         print(f"write attempt {attempt+1}/{max_attempts}: {last_wc} chars"
               f" | complete={complete} | in_range={in_range} | ## sections={sections}"
-              + (f" | 排版问题: {'；'.join(problems)}" if problems else ""))
-        if in_range and complete and not problems:
+              + (f" | 排版问题: {'；'.join(problems)}" if problems else "")
+              + (f" | 无出处数字: {'、'.join(missing)}" if missing else ""))
+        if in_range and complete and not problems and not missing:
             break
         if attempt < max_attempts - 1:
-            print("  引用/截断/字数/排版不合格，重试中...")
+            print("  引用/截断/字数/排版/数字出处不合格，重试中...")
 
-    # 回退到「长度达标且完整」的最好一版：后面某次重试变差时，不要丢掉已合格的稿子
-    best = next((a for a in attempts if a["in_range"] and a["complete"]), None)
+    # 回退到「长度达标、完整、数字有出处」的最好一版：后面某次重试变差时，不要丢掉已合格的稿子
+    best = next((a for a in attempts
+                 if a["in_range"] and a["complete"] and not a["missing"]), None)
     if best:
-        article, last_wc, problems = best["article"], best["wc"], best["problems"]
+        article, last_wc, problems, missing = (best["article"], best["wc"],
+                                               best["problems"], best["missing"])
     in_range = FREE_ACCEPT_WORD_MIN <= last_wc <= FREE_ACCEPT_WORD_MAX
     complete = is_complete(article)
-    if not (in_range and complete):
+    missing = ungrounded_claims(article, corpus)
+    if not (in_range and complete and not missing):
         tail = (article or "")[-160:]
         print(f"ERROR: {max_attempts} attempts, word count {last_wc} "
               f"(need {FREE_ACCEPT_WORD_MIN}~{FREE_ACCEPT_WORD_MAX}), in_range={in_range}, "
-              f"complete={complete}, ## sections={attempts[-1]['sections'] if attempts else 0}, "
+              f"complete={complete}, ungrounded={missing}, "
+              f"## sections={attempts[-1]['sections'] if attempts else 0}, "
               f"tail={tail!r}, aborting", file=sys.stderr)
         sys.exit(1)
     if problems:

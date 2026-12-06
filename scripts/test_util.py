@@ -7,6 +7,7 @@ import unittest
 import llm
 from util import slim_collected, word_count, is_complete
 from util import ACCEPT_WORD_MIN, ACCEPT_WORD_MAX, TARGET_WORD_MIN, TARGET_WORD_MAX
+from util import all_numbers, numeric_claims, ungrounded_claims
 from util import retry_hint
 from util import boilerplate_count, recent_outputs, risk_flags, risk_verdict, style_issues
 import git_write
@@ -47,6 +48,38 @@ class SlimCollectedTest(unittest.TestCase):
     def test_word_count_skips_headings(self):
         md = "# 标题\n\n正文八个字。"
         self.assertEqual(word_count(md), 6)
+
+    def test_slim_collected_trims_late_excerpts_before_everything(self):
+        """超预算时保留前几条正文摘录，别把 planner 又打回只看标题。"""
+        collected = {"sources": [{"query": "free", "results": [
+            {"title": f"T{i}", "url": f"https://example.com/{i}",
+             "description": "d", "full_text": f"额度 30GB 第{i}条"}
+            for i in range(6)
+        ]}]}
+        text = slim_collected(collected, max_chars=600, max_items=6, excerpt_len=90)
+        data = json.loads(text)
+        kept = [it for it in data["sources"][0]["results"] if it.get("excerpt")]
+        self.assertTrue(kept, "至少保留第一条的摘录")
+        self.assertIn("30GB", kept[0]["excerpt"])
+        self.assertLess(len(kept), 6, "预算不够时应只裁掉靠后的摘录")
+
+
+class NumberGroundingTest(unittest.TestCase):
+    def test_decimal_claim_not_satisfied_by_longer_decimal(self):
+        """3.75 不能因为素材里有 33.75 就算有出处。"""
+        claims = dict(numeric_claims("内存 3.75GB，磁盘 25GB"))
+        self.assertEqual(claims[3.75], "3.75GB")
+        self.assertNotIn(3.75, all_numbers("N1 实例 $33.75"))
+        self.assertEqual(ungrounded_claims("内存 3.75GB", "N1 实例 $33.75"), ["3.75GB"])
+
+    def test_grounded_storage_claims_pass(self):
+        article = "免费实例含 30GB 标准盘，每月 1GB 出网，额度 900 天。"
+        material = "Compute Engine: 30 GB-months standard persistent disk, 900 days."
+        self.assertEqual(ungrounded_claims(article, material), [])
+
+    def test_small_advisory_numbers_are_ignored(self):
+        article = "建议设置 1 美元告警，分 3 步完成。"
+        self.assertEqual(ungrounded_claims(article, "没有任何数字的素材"), [])
 
 
 class MarkdownHtmlTest(unittest.TestCase):

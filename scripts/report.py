@@ -6,6 +6,7 @@ from datetime import date
 
 from util import word_count, ACCEPT_WORD_MIN, ACCEPT_WORD_MAX, is_complete, risk_verdict
 from util import FREE_ACCEPT_WORD_MIN, FREE_ACCEPT_WORD_MAX
+from util import material_corpus, ungrounded_claims
 
 
 def main():
@@ -38,6 +39,17 @@ def main():
         has_source = bool(re.search(r"https?://", content))
     has_pending = "IMAGESLOT_PENDING" in content
     thumb_ok = bool(thumb) and "$IMG_COMMIT" not in thumb
+
+    # 免费额度线最后一道数字锚定：文章里带单位的数字必须能在当日素材里找到。
+    # 2026-12-06 那篇把 30GB/1GB 写成 3.75GB/25GB/900GB，就是这一步缺失造成的。
+    ungrounded = []
+    if prefix.startswith("free"):
+        collected_path = "output/free_collected.json"
+        collected = {}
+        if os.path.exists(collected_path):
+            with open(collected_path, encoding="utf-8") as f:
+                collected = json.load(f)
+        ungrounded = ungrounded_claims(md, material_corpus(collected))
 
     # 内容安全：这是发进公众号草稿箱前的最后一道。
     # 「推荐一个项目」与「报道一件事」的口径不同：日更写供应链木马、写 CVE 是正当选题，
@@ -76,6 +88,8 @@ def main():
         ("配图槽已填充", not has_pending),
         ("封面 thumb_url 有效", thumb_ok),
     ]
+    if prefix.startswith("free"):
+        checks.append(("数字均有素材出处", not ungrounded))
 
     print("=" * 40)
     print(f"标题: {title}")
@@ -86,6 +100,8 @@ def main():
     print("-" * 40)
     for name, ok in checks:
         print(f"[{'PASS' if ok else 'FAIL'}] {name}")
+    if ungrounded:
+        print(f"       无素材出处的数字: {'、'.join(ungrounded)}")
 
     report = {
         "date": str(date.today()),
@@ -95,6 +111,7 @@ def main():
         "core_view": plan.get("core_view"),
         "risk_flags": risky,
         "risk_notes": soft,
+        "ungrounded_numbers": ungrounded,
         "checks": {name: ok for name, ok in checks},
         "all_pass": all(ok for _, ok in checks),
     }

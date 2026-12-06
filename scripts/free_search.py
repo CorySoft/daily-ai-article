@@ -347,16 +347,47 @@ def _fetch_text(url, timeout=10):
 
 QUOTA_HINT = re.compile(
     r"(free|免费|trial|试用|credits?|额度|limit|RPM|RPD|TPM|TPD|tokens?)", re.IGNORECASE)
+_NUM_UNIT = re.compile(
+    r"\d+(?:[.,]\d+)?\s*(?:GB|GiB|TB|TiB|MB|MiB|KB|vCPU|CPU|核|RPM|RPD|TPM|TPD|"
+    r"tokens?|美元|元|%|天|日|个月|月|年|小时|分钟|次|台)", re.IGNORECASE)
 
 
-def _quota_window(text, size=800):
-    """从正文里截一段「免费/额度 + 数字」的窗口，避免 planner 只看到导航文案。"""
+def _quota_window(text, size=900, hint=""):
+    """从正文里挑「免费/额度 + 数字」最密集的一段，避免 planner 只看到导航文案。
+
+    2026-12-06 复盘：GCP 免费页的 Compute Engine 段落在第 3157 字符，
+    旧逻辑只取第一处 free + 前 3000 字，模型根本看不到 30GB/1GB 的真实额度，
+    于是照着记忆编出 3.75GB / 25GB / 900GB。现在按数字密度打分并保留 6000 字正文。
+    """
+    tokens = [t for t in re.split(r"[^0-9A-Za-z\u4e00-\u9fff-]+", hint or "")
+              if len(t) >= 3]
+    best, best_score, best_start = text[:size], -1, 0
     for m in QUOTA_HINT.finditer(text):
-        start = max(0, m.start() - 200)
+        start = max(0, m.start() - 240)
         window = text[start:start + size]
-        if re.search(r"\d", window):
-            return window
-    return text[:size]
+        if not re.search(r"\d", window):
+            continue
+        score = len(_NUM_UNIT.findall(window)) * 3 + window.count("免费") * 2
+        for tok in tokens:
+            # 越少见的标题词越能定位到正确段落：e2-micro 只出现几次，
+            # 而 Cloud 在整个页面出现上百次，不能靠它把窗口带到 Cloud Run。
+            if tok.lower() not in window.lower():
+                continue
+            count = text.lower().count(tok.lower())
+            if 0 < count <= 15:
+                score += (15 - count) * 20
+        if score > best_score:
+            best, best_score, best_start = window, score, start
+    # 选中的窗口可能落在条款中段（例如 e2-micro 的 30GB/1GB 在上一行）。
+    # 型号词（含数字或连字符）在前 600 字内出现过时，把窗口前移对齐到型号。
+    for tok in tokens:
+        if not re.search(r"[\d-]", tok):
+            continue
+        pos = text.lower().rfind(tok.lower(), 0, best_start)
+        if pos >= 0 and best_start - pos <= 600:
+            aligned = max(0, pos - 500)
+            return text[aligned:aligned + size]
+    return best
 
 
 def enrich(item, timeout=10):
@@ -369,9 +400,18 @@ def enrich(item, timeout=10):
         print(f"  [fetch] {normalize_url(item['url'])}: {e}")
         return item
     if len(text) >= 300:
-        full = text[:3000]
+        full = text[:6000]
         item["full_text"] = full
-        item["quota_excerpt"] = _quota_window(full)
+        excerpt = _quota_window(
+            full, hint=str(item.get("title") or "") + " " + str(item.get("description") or ""))
+        # 表格页的窗口可能落在表格中段；把表头一起带上，否则模型分不清
+        # 30/1K/8K 分别是 RPM 还是 RPD/TPM。
+        if full.startswith("【表格】"):
+            lines = full.splitlines()
+            header = lines[1] if len(lines) > 1 else ""
+            if header and header not in excerpt:
+                excerpt = "【表格】" + header + "\n" + excerpt
+        item["quota_excerpt"] = excerpt
     return item
 
 

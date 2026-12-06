@@ -115,7 +115,7 @@ def main():
         collected = json.load(f)
 
     prompt = PLAN_PROMPT.format(collected=slim_collected(
-        collected, max_chars=12000, max_items=6, excerpt_len=600))
+        collected, max_chars=12000, max_items=6, excerpt_len=900))
     urls = {it.get("url") for src in collected.get("sources", [])
             for it in src.get("results", [])}
     materials = {}
