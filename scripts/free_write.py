@@ -6,6 +6,7 @@ Reuses write.py's markdown -> WeChat HTML renderer.
 """
 import json
 import os
+import re
 import sys
 from datetime import date
 
@@ -112,9 +113,13 @@ def main():
         if attempt < max_attempts - 1:
             print("  字数越界/疑似截断/排版雷同，重试中...")
 
-    if not (ACCEPT_WORD_MIN <= last_wc <= ACCEPT_WORD_MAX and is_complete(article)):
-        print(f"ERROR: 3 attempts, word count {last_wc} outside "
-              f"{ACCEPT_WORD_MIN}~{ACCEPT_WORD_MAX} or truncated, aborting", file=sys.stderr)
+    in_range = ACCEPT_WORD_MIN <= last_wc <= ACCEPT_WORD_MAX
+    complete = is_complete(article)
+    if not (in_range and complete):
+        sections = len(re.findall(r"^## ", article or "", re.MULTILINE))
+        print(f"ERROR: 3 attempts, word count {last_wc} (need {ACCEPT_WORD_MIN}~{ACCEPT_WORD_MAX}), "
+              f"in_range={in_range}, complete={complete}, ## sections={sections}, "
+              f"tail={(article or '')[-160:]!r}, aborting", file=sys.stderr)
         sys.exit(1)
     if problems:
         print(f"WARNING: 排版仍雷同，未再重试以免耽误发布: {'；'.join(problems)}", file=sys.stderr)

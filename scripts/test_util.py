@@ -386,6 +386,12 @@ class IsCompleteTest(unittest.TestCase):
         md = "# 标题\n\n## a\nx\n## b\ny\n## c\n话说一半……"
         self.assertFalse(is_complete(md))
 
+    def test_trailing_image_slot_is_not_truncation(self):
+        """2026-12-06 复盘：模型把最后一个配图位放文末，被误判为截断。"""
+        md = ("# 标题\n\n## a\nx\n## b\ny\n## c\n收尾句。\n\n"
+              "![配图描述：一台亮着指示灯的迷你服务器放在木桌上]")
+        self.assertTrue(is_complete(md))
+
 
 class ImageStyleTest(unittest.TestCase):
     def test_sanitize_strips_screenshot(self):

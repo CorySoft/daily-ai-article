@@ -26,6 +26,8 @@ _CITATION_TAIL = re.compile(
     re.IGNORECASE)
 # 开源精选结尾的「🔗 GitHub: https://…」（历史格式，保留）
 _LINK_TAIL = re.compile(r"^(?:>\s*)?(?:🔗\s*)?(\bGitHub\b|链接|网址)?\s*[:：]?\s*https?://\S+")
+# 模型常把最后一个配图位单独放在文末；它是排版标记，不是正文截断
+_IMAGE_SLOT_TAIL = re.compile(r"^!\[[^\]]*\]\s*$")
 
 
 def _is_pure_link_line(line):
@@ -48,7 +50,8 @@ def is_complete(text):
         last = lines[-1].strip()
         core = re.sub(r"^[*_`>\s]+", "", last)   # 去掉行首的斜体/引用标记再判引用行
         if (not last or re.fullmatch(r"[-*_]{3,}", last)          # 空行与 --- 分隔线
-                or _CITATION_TAIL.match(core) or _is_pure_link_line(last) or _LINK_TAIL.match(core)):
+                or _CITATION_TAIL.match(core) or _is_pure_link_line(last)
+                or _LINK_TAIL.match(core) or _IMAGE_SLOT_TAIL.match(last)):
             lines.pop()
             continue
         break
