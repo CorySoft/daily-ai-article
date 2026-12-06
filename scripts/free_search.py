@@ -81,7 +81,7 @@ SEED_OFFERS = [
     ("OpenAI API 定价与免费试用额度", "https://openai.com/api/pricing/", "token", "OpenAI"),
     ("Anthropic Claude API 免费额度与价格", "https://www.anthropic.com/pricing", "token", "Anthropic"),
     ("Google AI Studio / Gemini API 免费层", "https://ai.google.dev/pricing", "token", "Google"),
-    ("Groq API 免费层与限流", "https://groq.com/pricing", "token", "Groq"),
+    ("Groq API 免费层速率限制", "https://console.groq.com/docs/rate-limits", "token", "Groq"),
     ("Mistral API 免费试用", "https://mistral.ai/pricing", "token", "Mistral"),
     ("Cohere API 免费试用额度", "https://cohere.com/pricing", "token", "Cohere"),
     ("DeepSeek API 定价与免费额度", "https://api-docs.deepseek.com/quick_start/pricing", "token", "DeepSeek"),
@@ -326,7 +326,37 @@ def _list_items(text, source_name="curated list"):
 
 def _fetch_text(url, timeout=10):
     html = websearch._get(url, timeout=timeout)
-    return websearch.extract_content_from_html(html) or ""
+    if not websearch.HAS_BS4:
+        return websearch.extract_content_from_html(html) or ""
+    soup = websearch.BeautifulSoup(html, "html.parser")
+    for s in soup(["script", "style", "nav", "footer", "aside", "header"]):
+        s.decompose()
+    # 定价/额度表是最关键的事实来源；search 的通用提取会过滤掉「30」「8,000」
+    # 这类短单元格，导致模型只能看到模型名，看不到额度。这里先把表格按行拼出来。
+    table_rows = []
+    for table in soup.find_all("table"):
+        for tr in table.find_all("tr"):
+            cells = [c.get_text(" ", strip=True) for c in tr.find_all(["th", "td"])]
+            row = " | ".join(c for c in cells if c)
+            if row:
+                table_rows.append(row)
+    text = soup.get_text(separator="\n", strip=True)
+    parts = (["【表格】\n" + "\n".join(table_rows)] if table_rows else []) + [text]
+    return "\n".join(parts)
+
+
+QUOTA_HINT = re.compile(
+    r"(free|免费|trial|试用|credits?|额度|limit|RPM|RPD|TPM|TPD|tokens?)", re.IGNORECASE)
+
+
+def _quota_window(text, size=800):
+    """从正文里截一段「免费/额度 + 数字」的窗口，避免 planner 只看到导航文案。"""
+    for m in QUOTA_HINT.finditer(text):
+        start = max(0, m.start() - 200)
+        window = text[start:start + size]
+        if re.search(r"\d", window):
+            return window
+    return text[:size]
 
 
 def enrich(item, timeout=10):
@@ -339,7 +369,9 @@ def enrich(item, timeout=10):
         print(f"  [fetch] {normalize_url(item['url'])}: {e}")
         return item
     if len(text) >= 300:
-        item["full_text"] = text[:2500]
+        full = text[:3000]
+        item["full_text"] = full
+        item["quota_excerpt"] = _quota_window(full)
     return item
 
 

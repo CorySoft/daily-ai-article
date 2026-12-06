@@ -44,6 +44,7 @@ WRITE_PROMPT = """你是资深公众号「免费额度观察」专栏作者。�
 
 【硬要求】
 - 必须写清：额度数字、适用对象、有效期、官方条款链接、限制与坑；每条事实都能对应到【策划】或素材
+- **所有数字必须来自【策划】的 quota/quota_quote/conditions 或素材原文**；不得自行推算、补充或改写，素材里没有的数字一律不写
 - 只介绍厂商官方正常注册渠道；**禁止**出现批量注册、接码、养号、共享/合租账号、虚构身份、绕过地区限制等操作建议
 - 标题与正文用「免费额度 / 免费层 / 官方试用」这类中性表述，不要写「薅羊毛」「免费领会员」这类词
 - 无法核实的信息不得写成事实；素材冲突时在正文说明
@@ -87,7 +88,7 @@ def main():
 
     base_prompt = WRITE_PROMPT.format(
         plan=json.dumps(plan, ensure_ascii=False)[:4000],
-        collected=slim_collected(collected, max_chars=4000)[:4000],
+        collected=slim_collected(collected, max_chars=12000, max_items=6, excerpt_len=600)[:12000],
         structure=structure_for(date.today()),
     )
 

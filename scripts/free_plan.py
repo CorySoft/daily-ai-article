@@ -21,7 +21,7 @@ PLAN_PROMPT = """你是公众号「免费额度观察」主编。基于以下当
 
 【选题要求】
 1. 选一条**当下仍有效、条款可核实、额度具体**的官方免费层；不要选新闻稿式"限量活动"。
-2. 聚焦"谁能用、给多少、限制在哪、到期怎么办"，必须有可核对的数字或明确期限。
+2. 聚焦"谁能用、给多少、限制在哪、到期怎么办"，必须有可核对的数字或明确期限；**所有数字只能来自素材原文**，`quota_quote` 原样摘录带数字的那句，禁止改写或凭记忆补数字。
 3. 只讲官方正常注册渠道。**严禁**批量注册、接码、养号、共享/合租账号、虚构身份、绕过地区限制等手法；素材里出现这类线索就换一条。
 4. 标题用「免费额度 / 免费层 / 官方试用」这类中性表述，不要写「薅羊毛」「免费领会员」之类的词。
 
@@ -39,6 +39,7 @@ PLAN_PROMPT = """你是公众号「免费额度观察」主编。基于以下当
     "provider": "厂商名",
     "category": "token/agent/cloud/vps/phone 之一",
     "quota": "具体额度，必须带数字",
+    "quota_quote": "素材原文中带额度数字的一句话（原样摘录，不改写；没有就换一条）",
     "conditions": "资格与限制（60字内）",
     "valid_until": "有效期或「长期」",
     "official_url": "厂商官网条款/定价页 URL",
@@ -47,7 +48,23 @@ PLAN_PROMPT = """你是公众号「免费额度观察」主编。基于以下当
 }}"""
 
 
-def _validate(plan_data, urls):
+def _norm(text):
+    """去掉空白后比较，避免模型抄原文时换行/空格对不上。"""
+    return re.sub(r"\s+", "", str(text or ""))
+
+
+def _numbers(text):
+    return {n.replace(",", "") for n in re.findall(r"\d[\d,]*", str(text or ""))}
+
+
+def _material_text(source_url, materials):
+    for url, text in (materials or {}).items():
+        if daily_plan._match(source_url, {url}):
+            return text
+    return ""
+
+
+def _validate(plan_data, urls, materials=None):
     problems = []
     if not str(plan_data.get("topic") or "").strip():
         problems.append("topic 缺失")
@@ -67,6 +84,20 @@ def _validate(plan_data, urls):
     if len(plan_data.get("outline") or []) < 3:
         problems.append("outline 少于 3 章")
 
+    # 额度必须能在当日素材原文里找到出处：这是 2026-12-06 那篇 Groq 稿
+    # 编出「每月 150M tokens / 需信用卡」的根因。宁可换题，也不许模型凭记忆补数字。
+    if materials is not None:
+        quote = str(offer.get("quota_quote") or "").strip()
+        material = _material_text(plan_data.get("source_url"), materials)
+        if not quote:
+            problems.append("offer.quota_quote 缺失：必须原样摘录素材中带额度数字的一句")
+        elif not re.search(r"\d", quote):
+            problems.append("offer.quota_quote 不含数字，无法支撑额度")
+        elif _norm(quote) not in _norm(material):
+            problems.append("offer.quota_quote 不是素材原文：额度数字必须来自当日抓取内容")
+        elif not (_numbers(quote) & _numbers(offer.get("quota") or "")):
+            problems.append("offer.quota 与 quota_quote 的数字对不上")
+
     # 推荐口径：subject 与 editorial 任一命中红线都硬拦，包括薅羊毛/接码/养号
     hard, soft = risk_verdict(
         [plan_data.get("source_title", ""), plan_data.get("source_url", ""),
@@ -83,18 +114,27 @@ def main():
     with open("output/free_collected.json", encoding="utf-8") as f:
         collected = json.load(f)
 
-    prompt = PLAN_PROMPT.format(collected=slim_collected(collected, max_chars=6000))
+    prompt = PLAN_PROMPT.format(collected=slim_collected(
+        collected, max_chars=12000, max_items=6, excerpt_len=600))
     urls = {it.get("url") for src in collected.get("sources", [])
             for it in src.get("results", [])}
+    materials = {}
+    for src in collected.get("sources", []):
+        for it in src.get("results", []):
+            url = it.get("url")
+            if url:
+                materials[url] = " ".join(
+                    str(it.get(k) or "") for k in ("title", "description", "section", "full_text"))
     print(f"Prompt size: {len(prompt)} chars | candidates: {len(urls)}")
 
     plan_data = llm.chat_json([{"role": "user", "content": prompt}], temperature=0.5, max_tokens=8192)
-    ok, problems = _validate(plan_data, urls)
+    ok, problems = _validate(plan_data, urls, materials)
     if not ok:
         print(f"  选题未过硬门槛 {problems}，强制重试...", file=sys.stderr)
-        retry = prompt + "\n\n【上一版选题不合格】" + "；".join(problems) + "。请换一条仍然达标的官方免费层重做。"
+        retry = prompt + "\n\n【上一版选题不合格】" + "；".join(problems) + \
+            "。请换一条仍然达标的官方免费层重做；quota_quote 必须原样复制素材里的句子。"
         plan_data = llm.chat_json([{"role": "user", "content": retry}], temperature=0.3, max_tokens=8192)
-        ok, problems = _validate(plan_data, urls)
+        ok, problems = _validate(plan_data, urls, materials)
         if not ok:
             print(f"ERROR: plan 两次均未达到门槛: {problems}", file=sys.stderr)
             sys.exit(1)

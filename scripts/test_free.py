@@ -37,6 +37,7 @@ def offer_plan(**kwargs):
             "provider": "OpenAI",
             "category": "token",
             "quota": "5 美元额度 / 90 天",
+            "quota_quote": "Official free tier: 5 dollars in credits, valid for 90 days.",
             "conditions": "新注册账号，需绑定支付方式",
             "valid_until": "90 天",
             "official_url": "https://platform.openai.com/docs/pricing",
@@ -173,12 +174,57 @@ class PlanValidateTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any("outline" in p for p in problems), problems)
 
+    def test_accepts_quota_quote_grounded_in_material(self):
+        materials = {
+            "https://platform.openai.com/docs/pricing":
+                "Official free tier: 5 dollars in credits, valid for 90 days.",
+        }
+        ok, problems = free_plan._validate(offer_plan(), self.urls, materials)
+        self.assertTrue(ok, problems)
+
+    def test_rejects_quota_quote_not_in_material(self):
+        """2026-12-06 复盘：Groq 稿编出「150M tokens/月」，素材里根本没有这个数。"""
+        materials = {"https://platform.openai.com/docs/pricing":
+                     "Official free tier with rate limits. No monthly token pool is published."}
+        ok, problems = free_plan._validate(offer_plan(), self.urls, materials)
+        self.assertFalse(ok)
+        self.assertTrue(any("素材原文" in p for p in problems), problems)
+
+    def test_rejects_quota_quote_without_digits(self):
+        materials = {"https://platform.openai.com/docs/pricing":
+                     "Official free tier, 5 dollars in credits, 90 days."}
+        plan = offer_plan(offer={**offer_plan()["offer"], "quota_quote": "官方免费层没有公布具体额度"})
+        ok, problems = free_plan._validate(plan, self.urls, materials)
+        self.assertFalse(ok)
+        self.assertTrue(any("不含数字" in p for p in problems), problems)
+
 
 class StructureTest(unittest.TestCase):
     def test_structure_for_returns_one_of_rotating_skeletons(self):
         for day in (date(2026, 11, 14), date(2026, 11, 15), date(2026, 11, 16)):
             self.assertIn(free_write.structure_for(day), free_write.STRUCTURES)
         self.assertEqual(len(set(free_write.STRUCTURES)), 5)
+
+
+class EnrichTest(unittest.TestCase):
+    def test_quota_window_picks_text_with_numbers(self):
+        text = "导航 免费 开始使用 " + ("无关段落" * 80) + " Free tier: 30 RPM, 1000 RPD, 200000 TPD"
+        window = free_search._quota_window(text, size=400)
+        self.assertIn("30 RPM", window)
+        self.assertIn("1000 RPD", window)
+
+    def test_slim_collected_prefers_quota_excerpt(self):
+        from util import slim_collected
+        collected = {"sources": [{"query": "token offers", "results": [{
+            "title": "Groq free tier",
+            "url": "https://console.groq.com/docs/rate-limits",
+            "description": "official free tier",
+            "full_text": "导航文案" * 100,
+            "quota_excerpt": "Free tier: 30 RPM, 1000 RPD, 8000 TPM, 200000 TPD",
+        }]}]}
+        text = slim_collected(collected, max_chars=12000, max_items=6, excerpt_len=600)
+        self.assertIn("30 RPM", text)
+        self.assertIn("200000 TPD", text)
 
 
 if __name__ == "__main__":

@@ -225,7 +225,7 @@ def slim_collected(collected, max_chars=8000, max_items=6, excerpt_len=400):
                         "trending_rank", "stars", "tier"):
                 if item.get(key):
                     entry[key] = item.get(key)
-            ft = item.get("full_text") or ""
+            ft = item.get("quota_excerpt") or item.get("full_text") or ""
             if ft:
                 entry["excerpt"] = ft[:excerpt_len]
             items.append(entry)

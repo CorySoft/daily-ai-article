@@ -43,7 +43,7 @@ S9 Draft checklist                   运行摘要列出待人工项（原创声�
 ```
 S0 pyflakes + unittest             同一套静态检查 + 离线测试（含 free 线自己的门槛测试）
 S1 free_search.py                  官方 seed 目录 + free-for-dev 清单 + HN Algolia（Brave 有 Key 才用）→ 官方域名/风险/时效硬门槛 → output/free_collected.json
-S2 free_plan.py                    额度必须带数字 + 条款页必须厂商域名 + 红线无命中 → output/free_plan.json
+S2 free_plan.py                    额度必须带数字 + quota_quote 必须原样来自当日素材 + 条款页必须厂商域名 + 红线无命中 → output/free_plan.json
 S3 free_write.py                   原创撰写 → output/free_YYYY-MM-DD.md + free_article.json
 S4 free_cover.py                   Agnes 封面 → output/free_cover.jpg
 S5 gen_article_images.py --prefix free_  → output/free_images/
@@ -57,6 +57,8 @@ S9 Draft checklist                 运行摘要列出待人工项（原创声明
 S1 不依赖 Brave：官方 seed 目录保证每天至少 30 条可核实候选，`free-for-dev` 清单补长尾，
 HN 只作补充；**没有 `SEARCH_API_KEY` 也能正常起量**，有 Key 时再叠加 Brave 结果。
 S1 只认 `free_search.OFFICIAL_HOSTS` 里的厂商自有域名 + 清单里可核实的厂商页，转载/聚合/落地页一律不进候选；
+定价页会按表格行提取（避免「30 RPM / 8K TPM」这类短单元格被丢掉），S2 还要求 `quota_quote`
+原样出现在当日抓取的正文里——模型不能凭记忆补额度数字。
 标题与正文统一用「免费额度 / 免费层 / 官方试用」，**不写「薅羊毛」「免费领会员」「接码」「养号」**——
 这些词在项目红线里属于灰产，`report.py` 对这条线按 `recommend=True` 处理（和开源精选一样，命中即硬拦）。
 
