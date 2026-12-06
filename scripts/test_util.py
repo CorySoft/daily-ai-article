@@ -392,6 +392,18 @@ class IsCompleteTest(unittest.TestCase):
               "![配图描述：一台亮着指示灯的迷你服务器放在木桌上]")
         self.assertTrue(is_complete(md))
 
+    def test_trailing_bullet_link_list_is_not_truncation(self):
+        """2026-12-06 复盘：文末「官方条款链接」+ 链接列表被判成截断。"""
+        md = ("# 标题\n\n## a\nx\n## b\ny\n## c\n把“免费”转化为架构优势。\n\n"
+              "---\n**官方条款链接**：\n"
+              "- Google Cloud 免费层概述：https://cloud.google.com/free\n"
+              "- 免费 e2-micro 实例详细规格：https://cloud.google.com/free/docs/free-cloud-features")
+        self.assertTrue(is_complete(md))
+
+    def test_trailing_bare_link_label_is_not_truncation(self):
+        md = "# 标题\n\n## a\nx\n## b\ny\n## c\n收尾句。\n\n参考链接："
+        self.assertTrue(is_complete(md))
+
 
 class ImageStyleTest(unittest.TestCase):
     def test_sanitize_strips_screenshot(self):

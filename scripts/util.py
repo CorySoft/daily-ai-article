@@ -28,6 +28,10 @@ _CITATION_TAIL = re.compile(
 _LINK_TAIL = re.compile(r"^(?:>\s*)?(?:🔗\s*)?(\bGitHub\b|链接|网址)?\s*[:：]?\s*https?://\S+")
 # 模型常把最后一个配图位单独放在文末；它是排版标记，不是正文截断
 _IMAGE_SLOT_TAIL = re.compile(r"^!\[[^\]]*\]\s*$")
+# 文末「官方条款链接：」下面挂的 - 标签：URL 列表，同样不是正文
+_BULLET_LINK_TAIL = re.compile(r"^[-*•]\s*[^：:\n]{0,40}[:：]\s*https?://\S+\s*$")
+# 只有标签没有正文的空引用标题，如「**官方条款链接**：」
+_LINK_LABEL_TAIL = re.compile(r"^(?:\*\*[^*\n]{1,24}\*\*|[^：:\n]{1,24})\s*[:：]\s*$")
 
 
 def _is_pure_link_line(line):
@@ -51,7 +55,8 @@ def is_complete(text):
         core = re.sub(r"^[*_`>\s]+", "", last)   # 去掉行首的斜体/引用标记再判引用行
         if (not last or re.fullmatch(r"[-*_]{3,}", last)          # 空行与 --- 分隔线
                 or _CITATION_TAIL.match(core) or _is_pure_link_line(last)
-                or _LINK_TAIL.match(core) or _IMAGE_SLOT_TAIL.match(last)):
+                or _LINK_TAIL.match(core) or _IMAGE_SLOT_TAIL.match(last)
+                or _BULLET_LINK_TAIL.match(last) or _LINK_LABEL_TAIL.match(last)):
             lines.pop()
             continue
         break
