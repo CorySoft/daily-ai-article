@@ -80,6 +80,30 @@ class GateTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue("risk" in reason or "灰产" in reason, reason)
 
+    def test_accepts_ai_studio_pricing_page(self):
+        # 2026-12-06 复盘：ai.google.dev 不在白名单导致 seed 被误杀
+        ok, reason = free_search.gate(offer_item(
+            title="Google AI Studio / Gemini API free tier",
+            url="https://ai.google.dev/pricing",
+            description="Official free tier with rate limits",
+        ))
+        self.assertTrue(ok, reason)
+
+    def test_accepts_vendor_chatgpt_pricing_path(self):
+        # URL 路径里的品牌词不应按「仿冒品牌」误判厂商自己的定价页
+        ok, reason = free_search.gate(offer_item(
+            title="ChatGPT free plan",
+            url="https://openai.com/chatgpt/pricing/",
+            description="Official free plan features and limits",
+        ))
+        self.assertTrue(ok, reason)
+
+    def test_seed_catalog_all_pass_gates(self):
+        # seed 是每天至少 3 条的保底，任何一条被误杀都应在这里先炸
+        seeds = free_search._seed_items()
+        self.assertEqual(len(seeds), len(free_search.SEED_OFFERS))
+        self.assertGreaterEqual(len(seeds), free_search.MIN_CANDIDATES)
+
     def test_rejects_stale_offer(self):
         old = (date.today() - timedelta(days=45)).isoformat()
         ok, reason = free_search.gate(offer_item(pub_date=old))

@@ -83,14 +83,20 @@ def risk_flags(*texts):
     """返回命中的风险类别（去重）。用于选题/发布前硬拦，不参与正文措辞统计。
 
     仓库名形如 owner/name，仿冒品牌那条只在「名字段」上判，所以整串与每个 / 段都要试。
+    URL 例外：`https://openai.com/chatgpt/pricing` 的路径段不是包名/仓库名，
+    对 URL 跳过「仿冒品牌」这条锚定规则，否则厂商自己的 ChatGPT 定价页会被误杀；
+    URL 里的涉黄/攻击/破解等子串仍照常命中。
     """
     hits = set()
     for t in texts:
         t = (t or "").strip()
         if not t:
             continue
-        scopes = [t] + [seg for seg in t.split("/") if seg and seg != t]
+        is_url = bool(re.match(r"^https?://", t, re.IGNORECASE))
+        scopes = [t] + ([] if is_url else [seg for seg in t.split("/") if seg and seg != t])
         for pat, label in RISK_PATTERNS:
+            if is_url and label == "仿冒品牌":
+                continue
             if any(re.search(pat, s, re.IGNORECASE) for s in scopes):
                 hits.add(label)
     return sorted(hits)

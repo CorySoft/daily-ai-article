@@ -1,11 +1,18 @@
 """S1: Collect currently-available *official* free-tier offers.
 
-Only links on a vendor's own domain are accepted, and every candidate passes
-util.risk_flags plus an extra grey-pattern filter. This column reports official
-free quotas -- it never teaches batch registration / SMS-code farming / account
-sharing, which the project's content red lines forbid.
+Three independent sources, so the line still works without a Brave key:
+  1. SEED_OFFERS   -- hand-picked official pricing / free-tier pages
+  2. free-for-dev  -- a maintained curated list; only official-looking vendor links
+  3. Hacker News   -- fresh "free tier / free credits" stories (optional enrichment)
 
-Reads env SEARCH_API_KEY (Brave, optional) and FREE_SEARCH_TOPICS / SEARCH_TOPICS.
+Only pages that actually load are forwarded (and their text is attached as
+`full_text`, which slim_collected turns into an excerpt for the planner), so the
+article is based on the vendor page rather than on the model's memory.
+
+This column reports official free quotas -- it never teaches batch registration /
+SMS-code farming / account sharing, which the project's content red lines forbid.
+
+Reads env SEARCH_API_KEY (Brave, optional) and FREE_SEARCH_TOPICS.
 Outputs output/free_collected.json.
 """
 import json
@@ -21,7 +28,7 @@ from util import risk_flags
 
 # 只认厂商自己的域名：转载/聚合/"免费领取"落地页一律不进候选
 OFFICIAL_HOSTS = (
-    "openai.com", "anthropic.com", "google.com", "deepmind.google",
+    "openai.com", "anthropic.com", "google.com", "ai.google.dev", "deepmind.google",
     "microsoft.com", "azure.microsoft.com", "github.com", "huggingface.co",
     "groq.com", "together.ai", "fireworks.ai", "cohere.com", "mistral.ai",
     "deepseek.com", "moonshot.cn", "bigmodel.cn", "qwen.ai", "alibabacloud.com",
@@ -33,6 +40,7 @@ OFFICIAL_HOSTS = (
     "digitalocean.com", "linode.com", "scaleway.com", "oraclecloud.com",
     "twilio.com", "syniverse.com", "telnyx.com", "plivo.com", "sinch.com",
     "botpress.com", "flowiseai.com", "n8n.io", "make.com", "zapier.com",
+    "perplexity.ai", "manus.im", "notion.so",
 )
 
 # 免费层的语义信号：没有它就只是普通产品页，不是「羊毛」线索
@@ -45,9 +53,18 @@ GREY_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 
+# 清单来源里出现这些域名时不是厂商条款页，直接丢弃
+NON_OFFICIAL_HOSTS = (
+    "github.com", "raw.githubusercontent.com", "gist.github.com", "medium.com",
+    "dev.to", "youtube.com", "youtu.be", "twitter.com", "x.com", "reddit.com",
+    "facebook.com", "linkedin.com", "news.ycombinator.com", "producthunt.com",
+    "trackawesomelist.com", "awesome.re", "wikipedia.org",
+)
+
 MAX_AGE_DAYS = 30
 MIN_CANDIDATES = 3
-MAX_CANDIDATES = 20
+MAX_CANDIDATES = 18
+MAX_ENRICH = 12
 FEATURED_PATH = "output/free_featured.json"
 
 CATEGORIES = [
@@ -58,9 +75,55 @@ CATEGORIES = [
     ("phone", "official free virtual phone number trial developer"),
 ]
 
+# 手工维护的官方入口：不依赖搜索 key，保证每天至少有可核实的候选
+SEED_OFFERS = [
+    # token / API 额度
+    ("OpenAI API 定价与免费试用额度", "https://openai.com/api/pricing/", "token", "OpenAI"),
+    ("Anthropic Claude API 免费额度与价格", "https://www.anthropic.com/pricing", "token", "Anthropic"),
+    ("Google AI Studio / Gemini API 免费层", "https://ai.google.dev/pricing", "token", "Google"),
+    ("Groq API 免费层与限流", "https://groq.com/pricing", "token", "Groq"),
+    ("Mistral API 免费试用", "https://mistral.ai/pricing", "token", "Mistral"),
+    ("Cohere API 免费试用额度", "https://cohere.com/pricing", "token", "Cohere"),
+    ("DeepSeek API 定价与免费额度", "https://api-docs.deepseek.com/quick_start/pricing", "token", "DeepSeek"),
+    ("Hugging Face 免费 Inference 额度", "https://huggingface.co/pricing", "token", "Hugging Face"),
+    # 免费智能体 / 自动化
+    ("ChatGPT 免费版功能", "https://openai.com/chatgpt/pricing/", "agent", "OpenAI"),
+    ("Gemini 免费版", "https://gemini.google.com/", "agent", "Google"),
+    ("Microsoft Copilot 免费版", "https://www.microsoft.com/en-us/microsoft-copilot", "agent", "Microsoft"),
+    ("n8n 自动化免费层", "https://n8n.io/pricing/", "agent", "n8n"),
+    ("Make 自动化免费层", "https://www.make.com/en/pricing", "agent", "Make"),
+    ("Zapier 免费计划", "https://zapier.com/pricing", "agent", "Zapier"),
+    # 云服务
+    ("Google Cloud 免费层", "https://cloud.google.com/free", "cloud", "Google Cloud"),
+    ("AWS Free Tier", "https://aws.amazon.com/free/", "cloud", "AWS"),
+    ("Oracle Cloud Always Free", "https://www.oracle.com/cloud/free/", "cloud", "Oracle"),
+    ("Azure 免费服务", "https://azure.microsoft.com/en-us/pricing/free-services/", "cloud", "Microsoft Azure"),
+    ("Cloudflare 免费计划", "https://www.cloudflare.com/plans/", "cloud", "Cloudflare"),
+    ("Vercel Hobby 免费计划", "https://vercel.com/pricing", "cloud", "Vercel"),
+    ("Netlify 免费计划", "https://www.netlify.com/pricing/", "cloud", "Netlify"),
+    ("Render 免费层", "https://render.com/pricing", "cloud", "Render"),
+    ("Supabase 免费层", "https://supabase.com/pricing", "cloud", "Supabase"),
+    # 免费 VPS / 计算额度
+    ("Google Cloud 免费 e2-micro", "https://cloud.google.com/free/docs/free-cloud-features", "vps", "Google Cloud"),
+    ("Fly.io 免费额度", "https://fly.io/docs/about/pricing/", "vps", "Fly.io"),
+    ("Railway 免费试用", "https://railway.app/pricing", "vps", "Railway"),
+    # 官方试用号码 / 短信额度（不是接码平台）
+    ("Twilio 免费试用号码与额度", "https://www.twilio.com/try-twilio", "phone", "Twilio"),
+    ("Telnyx 免费试用", "https://telnyx.com/pricing", "phone", "Telnyx"),
+    ("Plivo 免费试用", "https://www.plivo.com/pricing/", "phone", "Plivo"),
+    ("Sinch 短信免费试用", "https://www.sinch.com/products/apis/sms/", "phone", "Sinch"),
+]
+
+LIST_SOURCES = [
+    ("free-for-dev", "https://raw.githubusercontent.com/ripienaar/free-for-dev/master/README.md"),
+]
+
+ENTRY_RE = re.compile(r"^\s*[-*]\s*\[([^\]]+)\]\((https?://[^)\s]+)\)\s*(?:[-–—:]\s*)?(.*)$")
+SECTION_RE = re.compile(r"^(#{2,3})\s+(.+?)\s*$")
+
 
 def normalize_url(url):
-    """稳定去重键：忽略 scheme / 末尾斜杠 / 常见跟踪参数，保留域名与路径。"""
+    """稳定去重键：忽略 scheme / 末尾斜杠 / 查询串，保留域名与路径。"""
     if not url:
         return ""
     p = urllib.parse.urlparse(url.strip())
@@ -87,22 +150,35 @@ def _days_old(item):
     return None
 
 
-def gate(item):
-    """单条免费额度候选的硬门槛。纯函数，离线可测。"""
+def gate(item, allow_unlisted=False):
+    """单条免费额度候选的硬门槛。纯函数，离线可测。
+
+    allow_unlisted=True 用于 curated list：域名可以不在白名单里，但必须
+    不是聚合站/社区，且仍然过风险词与灰产词。
+    """
     url = str(item.get("url") or "")
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https":
         return False, "非 HTTPS 官方链接"
-    if not is_official(url):
+    host = (parsed.hostname or "").lower()
+    if allow_unlisted:
+        if any(host == d or host.endswith("." + d) for d in NON_OFFICIAL_HOSTS):
+            return False, "聚合站/社区链接"
+    elif not is_official(url):
         return False, "非官方域名"
-    if (parsed.hostname or "").lower() == "github.com" and len([p for p in parsed.path.split("/") if p]) > 1:
+    if host == "github.com" and len([p for p in parsed.path.split("/") if p]) > 1:
         return False, "GitHub 仓库页不是官方条款页"
     if not str(item.get("title") or "").strip():
         return False, "无标题"
-    text = " ".join(str(item.get(k) or "") for k in ("title", "description", "url"))
-    if not FREE_SIGNAL.search(text):
+    text = " ".join(str(item.get(k) or "") for k in ("title", "description", "section", "url"))
+    if not allow_unlisted and not FREE_SIGNAL.search(text):
         return False, "无免费层信号"
-    risky = risk_flags(text)
+    # URL 单独传：risk_flags 对 URL 跳过「仿冒品牌」路径段判定，
+    # 否则 /chatgpt/pricing 这类厂商自有路径会被误杀。
+    risky = risk_flags(
+        " ".join(str(item.get(k) or "") for k in ("title", "description", "section")),
+        url,
+    )
     if risky:
         return False, "risk " + "/".join(risky)
     if GREY_PATTERNS.search(text):
@@ -185,14 +261,125 @@ def _brave(query, api_key, count=10):
     return results
 
 
+def _seed_items():
+    items, seen = [], set()
+    for title, url, category, provider in SEED_OFFERS:
+        key = normalize_url(url)
+        if key in seen:
+            continue
+        seen.add(key)
+        item = {
+            "title": title, "url": url, "description": f"{provider} 官方免费层/免费额度",
+            "source": "Official seed", "hotness": 0, "pub_date": "", "category": category,
+        }
+        ok, _ = gate(item)
+        if ok:
+            items.append(item)
+    return items
+
+
+def _category_for_section(section):
+    s = (section or "").lower()
+    if any(k in s for k in ("phone", "sms", "telephony")):
+        return "phone"
+    if "vps" in s or "virtual machine" in s:
+        return "vps"
+    if "api" in s:
+        return "token"
+    if re.search(r"\bai\b|\bml\b|machine learning|generative|agent", s):
+        return "agent"
+    if any(k in s for k in ("cloud", "paas", "iaas", "hosting", "serverless", "edge")):
+        return "cloud"
+    return None
+
+
+def _list_items(text, source_name="curated list"):
+    items, seen = [], set()
+    section = ""
+    for line in text.splitlines():
+        m = SECTION_RE.match(line)
+        if m:
+            section = m.group(2).strip()
+            continue
+        m = ENTRY_RE.match(line)
+        if not m:
+            continue
+        name, url, desc = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
+        if "badge" in name.lower() or len(name) < 2:
+            continue
+        category = _category_for_section(section)
+        if not category:
+            continue
+        key = normalize_url(url)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        item = {
+            "title": name, "url": url, "description": desc[:220], "section": section,
+            "source": source_name, "hotness": 0, "pub_date": "", "category": category,
+        }
+        ok, _ = gate(item, allow_unlisted=True)
+        if ok:
+            items.append(item)
+    return items
+
+
+def _fetch_text(url, timeout=10):
+    html = websearch._get(url, timeout=timeout)
+    return websearch.extract_content_from_html(html) or ""
+
+
+def enrich(item, timeout=10):
+    """抓官方页正文，成功才挂 full_text；失败保留元数据，不阻断流水线。"""
+    if item.get("full_text"):
+        return item
+    try:
+        text = _fetch_text(item["url"], timeout=timeout)
+    except Exception as e:
+        print(f"  [fetch] {normalize_url(item['url'])}: {e}")
+        return item
+    if len(text) >= 300:
+        item["full_text"] = text[:2500]
+    return item
+
+
+def _balanced_pick(items, limit):
+    """按品类轮转取样，避免 18 条全是云服务、把 token/agent 挤掉。"""
+    buckets = {}
+    for it in items:
+        buckets.setdefault(it.get("category") or "custom", []).append(it)
+    for bucket in buckets.values():
+        bucket.sort(key=lambda x: x.get("hotness") or 0, reverse=True)
+    picked = []
+    while len(picked) < limit and any(buckets.values()):
+        for cat in list(buckets):
+            if buckets[cat] and len(picked) < limit:
+                picked.append(buckets[cat].pop(0))
+    return picked
+
+
 def collect(api_key=None):
     topics = [t.strip() for t in os.environ.get("FREE_SEARCH_TOPICS", "").split("|") if t.strip()]
-    if not topics:
-        topics = [t.strip() for t in os.environ.get("SEARCH_TOPICS", "").split("|") if t.strip()]
-    queries = [(cat, q) for cat, q in CATEGORIES]
-    queries += [("custom", t) for t in topics[:5]]
+    sources = []
 
-    sources, seen = [], set()
+    seeds = _seed_items()
+    print(f"  [seed] {len(seeds)} official free-tier pages")
+    if seeds:
+        sources.append({"query": "official-seed-catalog", "category": "seed", "results": seeds})
+
+    for name, url in LIST_SOURCES:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 DailyAI/1.0"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                text = r.read().decode("utf-8", "replace")
+            found = _list_items(text, source_name=name)
+            print(f"  [{name}] {len(found)} official-looking links")
+            if found:
+                sources.append({"query": name, "category": "list", "results": found})
+        except Exception as e:
+            print(f"  [{name}] failed: {e}")
+
+    queries = [(cat, q) for cat, q in CATEGORIES] + [("custom", t) for t in topics[:5]]
     for category, query in queries:
         found = []
         if api_key:
@@ -205,7 +392,7 @@ def collect(api_key=None):
         except Exception as e:
             print(f"  [HN] '{query[:30]}' failed: {e}")
 
-        kept = []
+        kept, seen = [], set()
         for item in found:
             key = normalize_url(item.get("url"))
             if not key or key in seen:
@@ -227,31 +414,49 @@ def collect(api_key=None):
 def main():
     api_key = os.environ.get("SEARCH_API_KEY")
     os.makedirs("output", exist_ok=True)
-    print(f"Brave API: {'on' if api_key else 'off (HN only)'}")
+    print(f"Brave API: {'on' if api_key else 'off (seed catalog + free-for-dev + HN)'}")
+
     sources = collect(api_key)
     featured = load_featured()
-    items = [it for s in sources for it in s["results"] if normalize_url(it.get("url")) not in featured]
-    items.sort(key=lambda x: (x.get("hotness") or 0,
-                              -(_days_old(x) if _days_old(x) is not None else 999)),
-               reverse=True)
-    items = items[:MAX_CANDIDATES]
-    if len(items) < MIN_CANDIDATES:
-        print(f"ERROR: 只剩 {len(items)} 条通过官方域名/风险/时效门槛的候选（需 ≥{MIN_CANDIDATES}）",
+    all_items = []
+    seen = set()
+    for src in sources:
+        for it in src["results"]:
+            key = normalize_url(it.get("url"))
+            if key and key not in seen:
+                seen.add(key)
+                all_items.append(it)
+    fresh = [it for it in all_items if normalize_url(it.get("url")) not in featured]
+    print(f"  candidates: {len(all_items)} total / {len(fresh)} not yet featured")
+
+    if len(fresh) < MIN_CANDIDATES:
+        print(f"ERROR: 只剩 {len(fresh)} 条通过官方域名/风险/时效门槛的候选（需 ≥{MIN_CANDIDATES}）",
               file=sys.stderr)
         sys.exit(1)
 
+    items = _balanced_pick(fresh, MAX_CANDIDATES)
+    for it in items[:MAX_ENRICH]:
+        enrich(it)
+    with_text = [it for it in items if it.get("full_text")]
+    print(f"  enriched: {len(with_text)}/{min(len(items), MAX_ENRICH)} pages fetched")
+
+    grouped = {}
+    for it in items:
+        grouped.setdefault(it.get("category") or "custom", []).append(it)
+    out_sources = [{"query": f"{cat} offers", "category": cat, "results": group}
+                   for cat, group in grouped.items()]
     output = {
         "date": date.today().isoformat(),
-        "engine": "brave+hn",
+        "engine": "seed+free-for-dev+hn",
         "already_featured": len(featured),
-        "sources": [{"query": s["query"], "category": s["category"], "results": s["results"]}
-                    for s in sources],
+        "total_candidates": len(all_items),
+        "sources": out_sources,
     }
     with open("output/free_collected.json", "w", encoding="utf-8") as f:
         json.dump(output, f, ensure_ascii=False, indent=2)
     print(f"selected pool: {len(items)} offers -> output/free_collected.json")
-    for it in items[:5]:
-        print(f"  {it['category']:6s} {it['title'][:60]} | {normalize_url(it['url'])}")
+    for it in items[:8]:
+        print(f"  {it['category']:6s} {it['title'][:56]} | {normalize_url(it['url'])}")
 
 
 if __name__ == "__main__":
