@@ -390,5 +390,9 @@
   {
     "full_name": "obra/superpowers",
     "date": "2026-12-11"
+  },
+  {
+    "full_name": "huggingface/transformers",
+    "date": "2026-12-12"
   }
 ]
