@@ -394,5 +394,9 @@
   {
     "full_name": "huggingface/transformers",
     "date": "2026-12-12"
+  },
+  {
+    "full_name": "Graphify-Labs/graphify",
+    "date": "2026-12-13"
   }
 ]
