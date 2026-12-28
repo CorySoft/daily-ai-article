@@ -62,5 +62,9 @@
   {
     "url": "https://cloud.google.com/firestore",
     "date": "2026-12-26"
+  },
+  {
+    "url": "https://cloud.google.com/compute",
+    "date": "2026-12-28"
   }
 ]
