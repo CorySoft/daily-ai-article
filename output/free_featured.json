@@ -70,5 +70,9 @@
   {
     "url": "https://cloud.google.com/storage",
     "date": "2027-01-01"
+  },
+  {
+    "url": "https://cloud.google.com/shell",
+    "date": "2027-01-02"
   }
 ]
